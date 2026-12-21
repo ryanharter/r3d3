@@ -85,6 +85,10 @@
   .seg button { min-height: 50px; }
   .seg button[aria-pressed="true"], #waddle[aria-pressed="true"], #idle[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; }
 
+  #show { background: #17693a; border-color: #17693a; color: #fff; min-height: 68px; }
+  #show:active { background: #0f4a28; }
+  #show[aria-pressed="true"] { background: var(--red); border-color: var(--red); }
+
   .head { display: grid; grid-template-columns: 1fr 92px 1fr; gap: 10px; align-items: stretch; }
   .head button { touch-action: none; min-height: 84px; }
   .head #headCenter { padding: 4px; font-size: 14px; line-height: 1.1; }
@@ -179,6 +183,10 @@
       </button>
       <button data-head="1">Look right</button>
     </section>
+
+    <h2>Christmas</h2>
+    <p style="margin-bottom:10px;color:var(--soft)">Put R2 on the floor with room to spin. The music comes from this device, so turn its sound on.</p>
+    <button class="wide" id="show" aria-pressed="false">Start the Christmas show</button>
 
     <h2>Idle mode</h2>
     <p style="margin-bottom:10px;color:var(--soft)">R2 makes sounds and small gestures by himself every so often.</p>
@@ -585,7 +593,7 @@ function releaseAll() {
   document.querySelectorAll(".down").forEach((b) => b.classList.remove("down"));
 }
 function stopAll() {
-  releaseAll(); setIdle(false);
+  releaseAll(); setIdle(false); endShow();
   if (!link.ready) return;
   halt();
   if (waddling || preparing) { tripod = false; quietly("Stop legs", link.send(23, 13, [0])); }
@@ -605,7 +613,7 @@ function setIdle(on) {
   if (on) idleTimer = setTimeout(idleStep, IDLE.firstMs);
 }
 async function idleStep() {
-  const busy = driving || headBusy || waddling || document.hidden || Date.now() - lastTouch < IDLE.afterTouchMs;
+  const busy = showing || driving || headBusy || waddling || document.hidden || Date.now() - lastTouch < IDLE.afterTouchMs;
   // The very first step runs straight away, even though he was only just tapped.
   if (!busy || (idleFirst && !document.hidden)) {
     const roll = Math.random();
@@ -623,6 +631,114 @@ async function glance() {
   if (Math.random() < 0.5) playSound("Chat");
   await delay(1500 + Math.random() * 1500);
   if (idling && !headBusy && link.ready) { headAngle = 0; quietly("Head", sendHead().reply); }
+}
+
+/* ---------- Christmas show ---------- */
+// "We Wish You a Merry Christmas" (traditional), in G. Each entry is [MIDI note, beats].
+const VERSE = [[62,1], [67,1],[67,.5],[69,.5],[67,.5],[66,.5], [64,1],[64,1],[64,1], [69,1],[69,.5],[71,.5],[69,.5],[67,.5],
+  [66,1],[62,1],[62,1], [71,1],[71,.5],[72,.5],[71,.5],[69,.5], [67,1],[64,1],[62,.5],[62,.5], [64,1],[69,1],[66,1], [67,2]];
+const CHORUS = [[62,1], [67,1],[67,1],[67,1], [66,2],[66,1], [67,1],[66,1],[64,1], [62,2],[69,1],
+  [71,1],[69,1],[67,1], [74,1],[62,1],[62,.5],[62,.5], [64,1],[69,1],[66,1], [67,2]];
+// One entry per bar: bass note on beat 1, then the chord on beats 2 and 3.
+const G = [43, [59,62], [59,62]], C = [48, [60,64], [60,64]], A = [45, [61,64], [61,64]], D = [50, [57,66], [57,66]],
+  B = [47, [59,63], [59,63]], E = [40, [59,64], [59,64]], LAST = [45, [60,64], [57,62]];
+const VERSE_CHORDS = [G, C, A, D, B, E, LAST, G], CHORUS_CHORDS = [G, D, E, D, G, G, LAST, G];
+const BEAT = 0.4, SECTION = 24, SONG_BEATS = SECTION * 3;
+
+let audio = null, showing = 0, showCount = 0;
+function beep(at, note, seconds, type, volume, chirp) {
+  const osc = audio.ctx.createOscillator(), gain = audio.ctx.createGain(), hz = 440 * 2 ** ((note - 69) / 12);
+  osc.type = type;
+  if (chirp) { osc.frequency.setValueAtTime(hz * 1.12, at); osc.frequency.exponentialRampToValueAtTime(hz, at + 0.035); }
+  else osc.frequency.value = hz;
+  gain.gain.setValueAtTime(0.0001, at);
+  gain.gain.exponentialRampToValueAtTime(volume, at + 0.012);
+  gain.gain.exponentialRampToValueAtTime(volume * 0.45, at + seconds * 0.6);
+  gain.gain.exponentialRampToValueAtTime(0.0001, at + seconds * 0.95);
+  osc.connect(gain).connect(audio.out);
+  osc.start(at); osc.stop(at + seconds);
+}
+// Must be called straight from a tap, or iPhones keep the sound off.
+function startMusic() {
+  try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch {}  // ignore the silent switch where allowed
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  ctx.resume();
+  const out = ctx.createGain(), soften = ctx.createBiquadFilter();
+  out.gain.value = 1.8; soften.type = "lowpass"; soften.frequency.value = 3800;
+  out.connect(soften).connect(ctx.destination);
+  audio = { ctx, out };
+  const start = ctx.currentTime + 0.2;
+  [[VERSE, VERSE_CHORDS], [CHORUS, CHORUS_CHORDS], [VERSE, VERSE_CHORDS]].forEach(([tune, chords], part) => {
+    let beat = part * SECTION;
+    for (const [note, beats] of tune) { beep(start + beat * BEAT, note + 12, beats * BEAT, "square", 0.16, true); beat += beats; }
+    chords.forEach(([bass, ...rest], bar) => {
+      const at = start + (part * SECTION + 1 + bar * 3) * BEAT;
+      beep(at, bass, BEAT, "triangle", 0.32);
+      rest.forEach((notes, i) => {
+        if (bar === 7 && i === 1) return;  // the pickup note stands alone
+        for (const n of notes) beep(at + (i + 1) * BEAT, n, BEAT * 0.6, "triangle", 0.1);
+      });
+    });
+  });
+}
+function stopMusic() { if (audio) { audio.ctx.close().catch(() => {}); audio = null; } }
+
+function setLights(front, back, glow) { return link.post(26, 14, [0, 0xff, ...front, glow, ...back, glow]); }
+const RED = [255, 0, 0], GREEN = [0, 255, 0];
+
+async function startShow() {
+  setIdle(false); releaseAll();
+  const id = showing = ++showCount;
+  const on = () => showing === id && link.ready;
+  $("show").setAttribute("aria-pressed", true);
+  $("show").textContent = "Stop the show";
+  try { startMusic(); } catch (error) { log(`Music: ${error.message}`); }
+  const began = performance.now() + 200;
+  const beatNow = () => (performance.now() - began) / 1000 / BEAT;
+  log("Christmas show started");
+
+  (async () => {  // lights change on every beat, slow enough to be comfortable to watch
+    for (let beat = 0; on() && beat < SONG_BEATS; beat = Math.max(beat + 1, Math.ceil(beatNow()))) {
+      await delay(Math.max(0, (beat - beatNow()) * BEAT * 1000));
+      if (!on()) break;
+      await (beat % 2 ? setLights(GREEN, RED, 60) : setLights(RED, GREEN, 255)).sent.catch(() => {});
+    }
+  })();
+
+  try {
+    // First verse: waddle on two legs.
+    tripod = false; setWaddling(true);
+    await link.send(23, 13, [3]).catch((e) => log(`Waddle: ${e.message}`));
+    while (on() && beatNow() < SECTION - 2) await delay(100);
+    if (!on()) return;
+    // Chorus and last verse: three legs down, then spin around on the spot, one way and then the other.
+    await lowerLeg().catch((e) => log(`Spin: ${e.message}`));
+    if (on() && tripod) {
+      await link.send(22, 6).catch(() => {});
+      heading = 0;
+      let last = performance.now();
+      while (on() && beatNow() < SONG_BEATS - 1) {
+        const now = performance.now(), dt = Math.min(0.3, (now - last) / 1000);
+        last = now;
+        heading = (heading + (beatNow() < SECTION * 2 ? 1 : -1) * TURN_DEG_PER_SEC * dt + 360) % 360;
+        await roll(0).sent;
+        lastDrove = Date.now();
+        await delay(TICK_MS);
+      }
+    }
+    while (on() && beatNow() < SONG_BEATS - 1) await delay(100);
+    if (on()) { playSound("Happy"); await delay(1500); }
+  } catch (error) { log(`Show: ${error.message}`); }
+  finally { if (showing === id) endShow(); }
+}
+function endShow() {
+  if (!showing) return;
+  showing = 0;
+  stopMusic();
+  $("show").setAttribute("aria-pressed", false);
+  $("show").textContent = "Start the Christmas show";
+  if (waddling) { setWaddling(false); if (link.ready) quietly("Waddle", link.send(23, 13, [0])); }
+  if (link.ready) link.send(26, 25).catch(() => setLights([0, 0, 255], [0, 0, 255], 255));  // back to his usual lights
 }
 
 /* ---------- Battery ---------- */
@@ -660,7 +776,7 @@ function showConnect(message) {
 }
 function onSilent() { showMsg("R2 isn't answering. Move closer to him. If that doesn't help, plug him into his charger for a moment, unplug him and connect again."); }
 function onLost() {
-  releaseAll(); clearInterval(batteryTimer); tripod = false; raw = false; setWaddling(false); setIdle(false);
+  releaseAll(); clearInterval(batteryTimer); tripod = false; raw = false; setWaddling(false); setIdle(false); endShow();
   showConnect(asleep ? "R2 is asleep. Tap Connect to wake him up." : "R2 disconnected. He may be out of range, asleep or low on battery. Tap Connect to try again.");
   asleep = false;
 }
@@ -713,10 +829,10 @@ function hold(button, onDown, onUp) {
 }
 document.querySelectorAll("[data-drive]").forEach((b) => {
   const k = b.dataset.drive;
-  hold(b, () => { held[k] = true; drive(); }, () => { held[k] = false; });
+  hold(b, () => { endShow(); held[k] = true; drive(); }, () => { held[k] = false; });
 });
 document.querySelectorAll("[data-head]").forEach((b) =>
-  hold(b, () => { headTurn = Number(b.dataset.head); moveHead(); }, () => { headTurn = 0; }));
+  hold(b, () => { endShow(); headTurn = Number(b.dataset.head); moveHead(); }, () => { headTurn = 0; }));
 $("headCenter").addEventListener("click", () => { headAngle = 0; quietly("Head", sendHead().reply); });
 document.querySelectorAll("[data-speed]").forEach((b) => b.addEventListener("click", () => {
   speed = Number(b.dataset.speed);
@@ -728,12 +844,12 @@ function addButton(parent, text, onClick, before = null) {
   parent.insertBefore(b, before);
 }
 for (const mood in SOUNDS) addButton($("sounds"), mood, () => playSound(mood));
-for (const name in TRICKS) addButton($("tricks"), name, () => playTrick(TRICKS[name]), $("waddle"));
+for (const name in TRICKS) addButton($("tricks"), name, () => { endShow(); playTrick(TRICKS[name]); }, $("waddle"));
 for (const group in MORE_TRICKS) {
   const title = document.createElement("h3"), grid = document.createElement("section");
   title.textContent = group; grid.className = "grid"; grid.setAttribute("aria-label", group);
   $("moreTricks").append(title, grid);
-  for (const name in MORE_TRICKS[group]) addButton(grid, name, () => playTrick(MORE_TRICKS[group][name]));
+  for (const name in MORE_TRICKS[group]) addButton(grid, name, () => { endShow(); playTrick(MORE_TRICKS[group][name]); });
 }
 $("moreToggle").addEventListener("click", () => {
   const show = $("moreTricks").hidden;
@@ -741,12 +857,14 @@ $("moreToggle").addEventListener("click", () => {
   $("moreToggle").setAttribute("aria-expanded", show);
   $("moreToggle").textContent = show ? "Fewer tricks" : "More tricks";
 });
+$("show").addEventListener("click", () => { if (showing) stopAll(); else startShow(); });
 $("waddle").addEventListener("click", () => {
+  endShow();
   const on = !waddling;
   tripod = false; setWaddling(on);
   quietly("Waddle", link.send(23, 13, [on ? 3 : 0]));
 });
-$("idle").addEventListener("click", () => { idleFirst = !idling; setIdle(!idling); });
+$("idle").addEventListener("click", () => { endShow(); idleFirst = !idling; setIdle(!idling); });
 $("volume").addEventListener("change", () => quietly("Volume", link.send(26, 8, [Number($("volume").value)])));
 $("stop").addEventListener("pointerdown", stopAll);
 $("stop").addEventListener("click", (e) => { if (e.detail === 0) stopAll(); });  // keyboard and VoiceOver
@@ -777,7 +895,7 @@ function letGo() {
   releaseAll();
   if (driving && link.ready) stopMotors({ urgent: true });
 }
-document.addEventListener("visibilitychange", () => { if (document.hidden) letGo(); else if (link.ready) keepAwake(); });
+document.addEventListener("visibilitychange", () => { if (document.hidden) { letGo(); endShow(); } else if (link.ready) keepAwake(); });
 addEventListener("blur", letGo);
 addEventListener("pagehide", letGo);
 
