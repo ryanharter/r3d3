@@ -204,7 +204,6 @@
 <main>
   <details>
     <summary>Troubleshooting log</summary>
-    <label class="volume" style="margin:0 0 14px">Back up power <input type="range" id="reversePower" min="100" max="255" step="5" value="150"> <output id="reversePowerValue">150</output></label>
     <pre id="log"></pre>
     <button class="wide" id="copyLog">Copy log</button>
   </details>
@@ -224,9 +223,8 @@ const TURN_DEG_PER_SEC = 100;
 const STEER_DEG_PER_SEC = 60;         // turning while also driving
 const TICK_MS = 110;
 // Reversing drives the wheel motors directly, so it needs its own power for each speed button.
-// 95 barely moved him on a hard floor. The slider in the troubleshooting section changes the base.
-let reversePower = 150;
-const REVERSE_EXTRA = { 60: 0, 110: 50, 180: 105 };
+// Tuned on the real droid on a hard floor, where 95 barely moved him.
+const REVERSE_POWER = { 60: 165, 110: 215, 180: 255 };
 const IDLE = {
   firstMs: 1500, minGapMs: 7000, maxGapMs: 20000, afterTouchMs: 12000,
   moods: ["Hello", "Chat", "Chat", "Chat", "Happy", "Laugh", "Sad", "Grumpy"],
@@ -519,7 +517,7 @@ async function drive() {
       const turn = (held.right ? 1 : 0) - (held.left ? 1 : 0);
       if (reverse) {
         if (!raw) { await startReverse(); continue; }
-        const power = Math.min(255, reversePower + REVERSE_EXTRA[speed]), steer = turn * power * 0.35;
+        const power = REVERSE_POWER[speed], steer = turn * power * 0.35;
         await wheels(-power + steer, -power - steer).sent;
       } else {
         if (raw) { await endReverse(); continue; }
@@ -750,8 +748,6 @@ $("waddle").addEventListener("click", () => {
 });
 $("idle").addEventListener("click", () => { idleFirst = !idling; setIdle(!idling); });
 $("volume").addEventListener("change", () => quietly("Volume", link.send(26, 8, [Number($("volume").value)])));
-$("reversePower").addEventListener("input", (e) => { $("reversePowerValue").textContent = reversePower = Number(e.target.value); });
-$("reversePower").addEventListener("change", () => log(`Back up power set to ${reversePower}`));
 $("stop").addEventListener("pointerdown", stopAll);
 $("stop").addEventListener("click", (e) => { if (e.detail === 0) stopAll(); });  // keyboard and VoiceOver
 $("sleep").addEventListener("click", async () => {
