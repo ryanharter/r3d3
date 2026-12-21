@@ -83,7 +83,7 @@
 
   .seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
   .seg button { min-height: 50px; }
-  .seg button[aria-pressed="true"], #waddle[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; }
+  .seg button[aria-pressed="true"], #waddle[aria-pressed="true"], #idle[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; }
 
   .head { display: grid; grid-template-columns: 1fr 92px 1fr; gap: 10px; align-items: stretch; }
   .head button { touch-action: none; min-height: 84px; }
@@ -180,6 +180,10 @@
       <button data-head="1">Look right</button>
     </section>
 
+    <h2>Idle mode</h2>
+    <p style="margin-bottom:10px;color:var(--soft)">R2 makes sounds and small gestures by himself every so often.</p>
+    <button class="wide" id="idle" aria-pressed="false">Turn on idle mode</button>
+
     <h2>Sounds</h2>
     <section class="grid" id="sounds"></section>
     <label class="volume">Volume <input type="range" id="volume" min="0" max="255" step="5" value="160"></label>
@@ -218,6 +222,14 @@ const HEAD_DEG_PER_SEC = 90;
 const TURN_DEG_PER_SEC = 100;
 const STEER_DEG_PER_SEC = 60;         // turning while also driving
 const TICK_MS = 110;
+// Reversing drives the wheel motors directly, so it needs its own power for each speed button.
+const REVERSE_POWER = { 60: 95, 110: 140, 180: 190 };
+const IDLE = {
+  firstMs: 1500, minGapMs: 7000, maxGapMs: 20000, afterTouchMs: 12000,
+  moods: ["Hello", "Chat", "Chat", "Chat", "Happy", "Laugh", "Sad", "Grumpy"],
+  // His own fidgets plus calm movie reactions, which are meant for him standing still beside you.
+  gestures: [25, 26, 27, 34, 35, 36, 40, 42, 46, 52, 54]
+};
 
 const SOUNDS = {
   "Hello": [2813, 2841, 2856, 2861, 2882, 2893, 2898, 2904, 2912, 2824, 2828, 2833],
@@ -454,15 +466,50 @@ async function lowerLeg() {
   return preparing;
 }
 
-function roll(spd, reverse, options) {
-  // In reverse R2 expects the direction of travel, so he keeps facing the same way.
-  const h = ((Math.round(heading) + (reverse ? 180 : 0)) % 360 + 360) % 360;
-  return link.post(22, 7, [spd, ...u16(h), reverse ? 1 : 0], options);
+function roll(spd, options) {
+  return link.post(22, 7, [spd, ...u16(Math.round(heading) % 360), 0], options);
 }
 
+/* R2's own "reverse" option makes him turn around first, so backing up runs both
+   wheels backwards directly. His steering has to be off meanwhile, then re-zeroed. */
+let raw = false, rawGeneric = false;
+const motor = (power) => [power > 0 ? 1 : power < 0 ? 2 : 0, Math.min(255, Math.abs(Math.round(power)))];
+function wheels(left, right, options) {
+  if (!rawGeneric) return link.post(22, 1, [...motor(left), ...motor(right)], options);
+  const send = (i, power) => { const [mode, amount] = motor(power); return link.post(22, 11, [i, mode, ...u16(amount)], options); };
+  const a = send(0, left), b = send(1, right);
+  const both = { sent: Promise.all([a.sent, b.sent]), reply: Promise.all([a.reply, b.reply]) };
+  both.sent.catch(() => {}); both.reply.catch(() => {});
+  return both;
+}
+async function startReverse() {
+  await roll(0).sent;
+  raw = true;
+  await link.send(22, 12, [0]);
+  if (!rawGeneric) {
+    try { await wheels(0, 0).reply; }
+    catch (error) {
+      if (!/refused/.test(error.message)) throw error;
+      rawGeneric = true;
+      log("Using the other motor command");
+    }
+  }
+}
+async function endReverse() {
+  await halt();
+  if (!link.ready) return;
+  await delay(150);
+  await link.send(22, 6).catch(() => {});        // wherever he faces now is straight ahead
+  heading = 0;
+  await roll(0).reply.catch(() => {});
+  await link.send(22, 12, [1]).catch(() => {});
+  raw = false;
+}
+
+function stopMotors(options) { return raw ? wheels(0, 0, options) : roll(0, options); }
 async function halt() {
-  for (let i = 0; i < 4 && link.ready && !anyHeld(); i++) {
-    try { await roll(0, false, { urgent: true, timeout: 700 }).reply; return; } catch {}
+  for (let i = 0; i < 4 && link.ready; i++) {
+    try { await stopMotors({ urgent: true, timeout: 700 }).reply; return; } catch {}
   }
 }
 
@@ -483,18 +530,25 @@ async function drive() {
       const move = held.fwd !== held.back;
       const reverse = move && held.back;
       const turn = (held.right ? 1 : 0) - (held.left ? 1 : 0);
-      heading = (heading + turn * dt * (move ? STEER_DEG_PER_SEC : TURN_DEG_PER_SEC) + 360) % 360;
-      await roll(move ? speed : 0, reverse).sent;
+      if (reverse) {
+        if (!raw) { await startReverse(); continue; }
+        const power = REVERSE_POWER[speed], steer = turn * power * 0.35;
+        await wheels(-power + steer, -power - steer).sent;
+      } else {
+        if (raw) { await endReverse(); continue; }
+        heading = (heading + turn * dt * (move ? STEER_DEG_PER_SEC : TURN_DEG_PER_SEC) + 360) % 360;
+        await roll(move ? speed : 0).sent;
+      }
       lastDrove = Date.now();
       await delay(TICK_MS);
     }
-    await halt();
+    await (raw ? endReverse() : halt());
   } catch (error) {
     log(`Drive: ${error.message}`);
     if (link.ready) {
       releaseAll();
       showMsg("R2 couldn't get ready to drive. Make sure he's unplugged from the charger and standing on the floor, then try again.");
-      await halt();
+      await (raw ? endReverse() : halt());
     }
   } finally {
     driving = false;
@@ -546,13 +600,44 @@ function releaseAll() {
   document.querySelectorAll(".down").forEach((b) => b.classList.remove("down"));
 }
 function stopAll() {
-  releaseAll();
+  releaseAll(); setIdle(false);
   if (!link.ready) return;
   halt();
   if (waddling || preparing) { tripod = false; quietly("Stop legs", link.send(23, 13, [0])); }
   setWaddling(false);
   quietly("Stop trick", link.send(23, 43));
   quietly("Stop sound", link.send(26, 10));
+}
+
+/* ---------- Idle mode ---------- */
+let idling = false, idleTimer = null;
+const pick = (list) => list[Math.floor(Math.random() * list.length)];
+function setIdle(on) {
+  idling = on;
+  clearTimeout(idleTimer);
+  $("idle").setAttribute("aria-pressed", on);
+  $("idle").textContent = on ? "Idle mode is on. Tap to turn off" : "Turn on idle mode";
+  if (on) idleTimer = setTimeout(idleStep, IDLE.firstMs);
+}
+async function idleStep() {
+  const busy = driving || headBusy || waddling || document.hidden || Date.now() - lastTouch < IDLE.afterTouchMs;
+  // The very first step runs straight away, even though he was only just tapped.
+  if (!busy || (idleFirst && !document.hidden)) {
+    const roll = Math.random();
+    if (roll < 0.5) playSound(pick(IDLE.moods));
+    else if (roll < 0.75) await glance();
+    else playTrick(pick(IDLE.gestures));
+  }
+  idleFirst = false;
+  if (idling) idleTimer = setTimeout(idleStep, IDLE.minGapMs + Math.random() * (IDLE.maxGapMs - IDLE.minGapMs));
+}
+let idleFirst = false;
+async function glance() {
+  headAngle = pick([-1, 1]) * (20 + Math.random() * 55);
+  quietly("Head", sendHead().reply);
+  if (Math.random() < 0.5) playSound("Chat");
+  await delay(1500 + Math.random() * 1500);
+  if (idling && !headBusy && link.ready) { headAngle = 0; quietly("Head", sendHead().reply); }
 }
 
 /* ---------- Battery ---------- */
@@ -566,11 +651,14 @@ async function readBattery() {
   log(`Battery state ${state[0] ?? "?"}, ${v ?? "?"} V`);
   $("battery").textContent = label || "";
   $("battery").classList.toggle("low", state[0] === 4 || state[0] === 5);
-  if (state[0] === 1) showMsg("R2 is still plugged in. Unplug his charger before driving.");
+  if (idling && (state[0] === 4 || state[0] === 5)) {
+    setIdle(false);
+    showMsg("R2's battery is low, so idle mode is off. Time to charge him.");
+  } else if (state[0] === 1) showMsg("R2 is still plugged in. Unplug his charger before driving.");
   else if (state[0] === 5) showMsg("R2's battery is almost empty. Time to charge him.");
 }
 // Stops asking after 5 quiet minutes, so R2 can fall asleep by himself.
-function pollBattery() { if (link.ready && Date.now() - lastTouch < 300000 && !document.hidden) readBattery(); }
+function pollBattery() { if (link.ready && (idling || Date.now() - lastTouch < 300000) && !document.hidden) readBattery(); }
 
 /* ---------- Screens ---------- */
 function setStatus(text) { $("status").textContent = text; }
@@ -587,11 +675,13 @@ function showConnect(message) {
 }
 function onSilent() { showMsg("R2 isn't answering. Move closer to him. If that doesn't help, plug him into his charger for a moment, unplug him and connect again."); }
 function onLost() {
-  releaseAll(); clearInterval(batteryTimer); tripod = false; setWaddling(false);
+  releaseAll(); clearInterval(batteryTimer); tripod = false; raw = false; setWaddling(false); setIdle(false);
   showConnect(asleep ? "R2 is asleep. Tap Connect to wake him up." : "R2 disconnected. He may be out of range, asleep or low on battery. Tap Connect to try again.");
   asleep = false;
 }
 let asleep = false, connecting = false;
+
+function keepAwake() { navigator.wakeLock?.request("screen").catch(() => {}); }
 
 async function connect(showAll) {
   if (connecting) return;
@@ -606,12 +696,12 @@ async function connect(showAll) {
     await link.open();
     $("connectView").hidden = true; $("controlView").hidden = false;
     $("msg").hidden = true; setStatus("Connected"); scrollTo(0, 0);
-    tripod = false; lastDrove = 0; headAngle = 0; $("dome").style.transform = "";
+    tripod = false; raw = false; lastDrove = 0; headAngle = 0; $("dome").style.transform = "";
     lastTouch = Date.now();
     clearInterval(batteryTimer); batteryTimer = setInterval(pollBattery, 60000);
     link.send(26, 9).then((v) => { $("volume").value = v[0]; }).catch(() => {});
     readBattery();
-    navigator.wakeLock?.request("screen").catch(() => {});
+    keepAwake();
   } catch (error) {
     log(`Connect failed: ${error.name} ${error.message}`);
     if (chose) link.device = null;
@@ -671,6 +761,7 @@ $("waddle").addEventListener("click", () => {
   tripod = false; setWaddling(on);
   quietly("Waddle", link.send(23, 13, [on ? 3 : 0]));
 });
+$("idle").addEventListener("click", () => { idleFirst = !idling; setIdle(!idling); });
 $("volume").addEventListener("change", () => quietly("Volume", link.send(26, 8, [Number($("volume").value)])));
 $("stop").addEventListener("pointerdown", stopAll);
 $("stop").addEventListener("click", (e) => { if (e.detail === 0) stopAll(); });  // keyboard and VoiceOver
@@ -699,9 +790,9 @@ document.addEventListener("contextmenu", (e) => { if (e.target.closest("button")
 // The stop goes out right away because the phone may pause this page a moment later.
 function letGo() {
   releaseAll();
-  if (driving && link.ready) roll(0, false, { urgent: true });
+  if (driving && link.ready) stopMotors({ urgent: true });
 }
-document.addEventListener("visibilitychange", () => { if (document.hidden) letGo(); });
+document.addEventListener("visibilitychange", () => { if (document.hidden) letGo(); else if (link.ready) keepAwake(); });
 addEventListener("blur", letGo);
 addEventListener("pagehide", letGo);
 
