@@ -1,0 +1,716 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>R2-D2 Controller</title>
+<!--
+  Controller for the Sphero R2-D2. Bluetooth protocol based on r2d2-pc,
+  Copyright (c) 2026 MR-Alex42, used under the MIT License:
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+
+  Not an official Sphero or Star Wars product.
+-->
+<style>
+  :root {
+    --ground: #e9edf2; --panel: #fff; --ink: #14233b; --soft: #52617a;
+    --blue: #1d4fa3; --blue-down: #123873; --line: #c9d2de;
+    --red: #c4281c; --red-down: #931a11; --warn: #fff1cc; --warn-ink: #5c4200;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0; background: var(--ground); color: var(--ink);
+    font: 18px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+    -webkit-text-size-adjust: 100%;
+  }
+  main, header, .stopbar > div { max-width: 480px; margin: 0 auto; padding: 0 16px; }
+  h1 { font-size: 30px; line-height: 1.15; margin: 0 0 8px; }
+  h2 { font-size: 19px; margin: 28px 0 10px; }
+  h3 { font-size: 17px; margin: 20px 0 8px; color: var(--soft); }
+  p { margin: 0 0 14px; }
+  button {
+    font: inherit; font-weight: 650; color: var(--ink); background: var(--panel);
+    border: 1px solid var(--line); border-radius: 14px; min-height: 60px; padding: 8px 10px;
+    touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+    cursor: pointer;
+  }
+  button:active, button.down { background: #d6e2f5; border-color: var(--blue); }
+  button:focus-visible, summary:focus-visible, input:focus-visible, a:focus-visible { outline: 3px solid #e59a1c; outline-offset: 2px; }
+  button:disabled { opacity: .55; }
+  .primary { background: var(--blue); border-color: var(--blue); color: #fff; }
+  .primary:active, .primary.down { background: var(--blue-down); }
+  .link { background: none; border: 0; color: var(--blue); text-decoration: underline; min-height: 48px; }
+  .banner { background: var(--warn); color: var(--warn-ink); border-radius: 12px; padding: 12px 14px; margin: 12px 0; }
+
+  #connectView { padding-top: 32px; padding-bottom: 40px; }
+  .droid { display: block; width: 120px; margin: 0 auto 20px; }
+  ol { padding-left: 1.3em; margin: 0 0 22px; }
+  li { margin-bottom: 8px; }
+  .wide { width: 100%; }
+  .big { min-height: 76px; font-size: 23px; }
+  a.button {
+    display: flex; align-items: center; justify-content: center; text-decoration: none;
+    font-weight: 650; border-radius: 14px; margin-bottom: 12px;
+  }
+
+  header { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-top: 12px; padding-bottom: 8px; }
+  #status { font-weight: 650; }
+  #battery { color: var(--soft); white-space: nowrap; font-size: 16px; }
+  #battery.low { color: var(--red); font-weight: 650; }
+
+  .pad { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; touch-action: none; }
+  .pad button { touch-action: none; min-height: 84px; font-size: 20px; }
+  .pad .full { grid-column: 1 / -1; }
+  .pad svg { width: 26px; height: 26px; vertical-align: -5px; margin-right: 6px; fill: currentColor; }
+
+  .seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
+  .seg button { min-height: 50px; }
+  .seg button[aria-pressed="true"], #waddle[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; }
+
+  .head { display: grid; grid-template-columns: 1fr 92px 1fr; gap: 10px; align-items: stretch; }
+  .head button { touch-action: none; min-height: 84px; }
+  .head #headCenter { padding: 4px; font-size: 14px; line-height: 1.1; }
+  .head svg { display: block; width: 46px; height: 46px; margin: 0 auto 2px; }
+  #dome { transition: transform .12s linear; transform-origin: 30px 30px; }
+
+  .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+  .volume { display: flex; align-items: center; gap: 14px; margin-top: 16px; }
+  .volume input { flex: 1; height: 44px; accent-color: var(--blue); min-width: 0; }
+
+  details { margin-top: 32px; color: var(--soft); font-size: 16px; }
+  summary { min-height: 44px; padding: 10px 0; cursor: pointer; }
+  pre { white-space: pre-wrap; word-break: break-word; font-size: 13px; background: var(--panel); border-radius: 10px; padding: 10px; max-height: 260px; overflow: auto; margin: 0 0 10px; }
+
+  #controlView { padding-bottom: 120px; }
+  .stopbar {
+    position: fixed; left: 0; right: 0; bottom: 0; background: var(--ground);
+    border-top: 1px solid var(--line); padding: 10px 0 calc(10px + env(safe-area-inset-bottom));
+  }
+  #stop { background: var(--red); border-color: var(--red); color: #fff; font-size: 23px; min-height: 64px; }
+  #stop:active { background: var(--red-down); }
+  @media (prefers-reduced-motion: reduce) { #dome { transition: none; } }
+</style>
+</head>
+<body>
+
+<main id="connectView">
+  <svg class="droid" viewBox="0 0 120 130" aria-hidden="true">
+    <path d="M24 56a36 36 0 0 1 72 0z" fill="#c3ccd8"/>
+    <path d="M44 28h32v14H44zM30 48h60v5H30z" fill="#1d4fa3"/>
+    <circle cx="60" cy="35" r="5.5" fill="#14233b"/><circle cx="82" cy="45" r="2.5" fill="#c4281c"/>
+    <path d="M24 59h72v52H24z" fill="#fff"/>
+    <path d="M42 66h36v7H42zM42 78h36v7H42zM46 92h10v13H46zM64 92h10v13H64z" fill="#1d4fa3"/>
+    <path d="M10 62h11v52H10zM99 62h11v52H99z" fill="#fff"/>
+    <path d="M10 70h11v16H10zM99 70h11v16H99z" fill="#1d4fa3"/>
+    <path d="M4 114h23v10H4zM93 114h23v10H93zM50 114h20v10H50z" fill="#9aa6b6"/>
+  </svg>
+
+  <div id="unsupported" hidden>
+    <h1>Open this page in Bluefy</h1>
+    <p>This browser can't talk to R2-D2. On an iPhone, a free app called Bluefy can.</p>
+    <ol>
+      <li>Install Bluefy from the App Store.</li>
+      <li>Copy this page's address with the button below.</li>
+      <li>Open Bluefy and paste the address at the top.</li>
+    </ol>
+    <a class="button primary big" href="https://apps.apple.com/app/id1492822055">Get Bluefy</a>
+    <button class="wide" id="copyLink">Copy this page's address</button>
+    <p style="margin-top:16px">On a computer, use Chrome or Edge.</p>
+  </div>
+
+  <div id="supported">
+    <h1>Connect to R2-D2</h1>
+    <ol>
+      <li>Unplug R2 from his charger and put him on the floor.</li>
+      <li>Tap <b>Connect</b>.</li>
+      <li>Choose the name that starts with <b>D2-</b>.</li>
+    </ol>
+    <div class="banner" id="connectMsg" role="alert" hidden></div>
+    <button class="primary wide big" id="connect">Connect</button>
+    <button class="link wide" id="connectAll">R2 isn't in the list? Show every device</button>
+  </div>
+</main>
+
+<div id="controlView" hidden>
+  <header>
+    <div id="status" role="status">Connected</div>
+    <div id="battery"></div>
+  </header>
+  <main>
+    <div class="banner" id="msg" role="alert" hidden></div>
+
+    <p style="margin-bottom:8px;color:var(--soft)">Hold a button down to drive. Let go to stop.</p>
+    <section class="pad" aria-label="Drive">
+      <button class="primary full" data-drive="fwd"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9 11h-6v7H9v-7H3z"/></svg>Forward</button>
+      <button class="primary" data-drive="left"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12l11-9v6h7v6h-7v6z"/></svg>Turn left</button>
+      <button class="primary" data-drive="right">Turn right <svg viewBox="0 0 24 24" aria-hidden="true" style="margin:0 0 0 2px"><path d="M21 12L10 3v6H3v6h7v6z"/></svg></button>
+      <button class="primary full" data-drive="back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21l9-11h-6V3H9v7H3z"/></svg>Back up</button>
+    </section>
+    <div class="seg" role="group" aria-label="Speed">
+      <button data-speed="60" aria-pressed="true">Slow</button>
+      <button data-speed="110" aria-pressed="false">Medium</button>
+      <button data-speed="180" aria-pressed="false">Fast</button>
+    </div>
+
+    <h2>Head</h2>
+    <section class="head" aria-label="Head">
+      <button data-head="-1">Look left</button>
+      <button id="headCenter" aria-label="Look straight ahead">
+        <svg viewBox="0 0 60 60" aria-hidden="true"><g id="dome"><circle cx="30" cy="30" r="25" fill="#c3ccd8"/><path d="M20 6.500a25 25 0 0 1 20 0L36 19H24z" fill="#1d4fa3"/><circle cx="30" cy="12" r="4" fill="#14233b"/></g></svg>
+        Center
+      </button>
+      <button data-head="1">Look right</button>
+    </section>
+
+    <h2>Sounds</h2>
+    <section class="grid" id="sounds"></section>
+    <label class="volume">Volume <input type="range" id="volume" min="0" max="255" step="5" value="160"></label>
+
+    <h2>Tricks</h2>
+    <section class="grid" id="tricks">
+      <button id="waddle" aria-pressed="false">Waddle</button>
+    </section>
+    <button class="wide" id="moreToggle" aria-expanded="false" aria-controls="moreTricks" style="margin-top:10px">More tricks</button>
+    <div id="moreTricks" hidden></div>
+
+    <h2>Finished playing?</h2>
+    <button class="wide" id="sleep">Put R2 to sleep</button>
+  </main>
+  <div class="stopbar"><div><button class="wide" id="stop">STOP</button></div></div>
+</div>
+
+<main>
+  <details>
+    <summary>Troubleshooting log</summary>
+    <pre id="log"></pre>
+    <button class="wide" id="copyLog">Copy log</button>
+  </details>
+  <div style="height:120px"></div>
+</main>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/* ---------- Settings that may need adjusting on the real droid ---------- */
+const HEAD_RIGHT_IS_POSITIVE = true;  // flip if the head buttons are swapped
+const HEAD_LIMIT = 160;               // degrees either way
+const HEAD_DEG_PER_SEC = 90;
+const TURN_DEG_PER_SEC = 100;
+const STEER_DEG_PER_SEC = 60;         // turning while also driving
+const TICK_MS = 110;
+
+const SOUNDS = {
+  "Hello": [2813, 2841, 2856, 2861, 2882, 2893, 2898, 2904, 2912, 2824, 2828, 2833],
+  "Chat": [1950, 2061, 2174, 2276, 2399, 2524, 2562, 2572, 2579, 1959, 1966, 1977, 1987],
+  "Happy": [2600, 2708, 2726, 2730, 2736, 2753, 2767, 2777, 2787, 3302, 3394, 3439],
+  "Laugh": [2919, 2935, 2950, 2955],
+  "Sad": [3484, 3608, 3686, 3693, 3703, 3739, 3755, 3782, 3790],
+  "Grumpy": [1910, 3101, 3172, 3251, 3258, 3263, 3268, 3274, 3282, 3291],
+  "Alarm": [1737, 1809, 1821, 1831, 1835, 1843, 1858, 1867, 1893],
+  "Scream": [3797, 3810]
+};
+const TRICKS = { "Nod yes": 21, "Shake no": 16, "Look around": 22, "Get excited": 12, "Act surprised": 24, "Short circuit": 14, "Take a bow": 33 };
+const MORE_TRICKS = {
+  "Moods": { "Alarmed": 7, "Angry": 8, "Attention": 9, "Frustrated": 10, "Laughing": 15, "Fiery": 18, "Understood": 19 },
+  "On the move": { "Drive": 11, "Search": 13, "Retreat": 17, "Fidget 1": 25, "Fidget 2": 26, "Fidget 3": 27 },
+  // These are the droid's "watch with me" set, made for reacting to the films.
+  "Movie reactions": {
+    "Happy": 40, "Excited": 37, "Laugh": 42, "Relieved": 46, "Curious": 35, "Yoo-hoo": 54,
+    "Double take": 36, "Surprised": 50, "Whisper": 52, "Yelling": 53, "Taunting": 51, "No": 44,
+    "Angry": 31, "Fiery": 38, "Frustrated": 39, "Ominous": 45, "Anxious": 32, "Concerned": 34,
+    "Jittery": 41, "Scared": 48, "Shake": 49, "Long shake": 43, "Sad": 47
+  }
+};
+
+/* ---------- Log ---------- */
+const logLines = [];
+function log(text) {
+  logLines.push(`${new Date().toLocaleTimeString()} ${text}`);
+  if (logLines.length > 200) logLines.shift();
+  $("log").textContent = logLines.join("\n");
+}
+
+/* ---------- Bluetooth protocol ---------- */
+const FORCE_SERVICE = "00020001-574f-4f20-5370-6865726f2121";
+const FORCE_CHAR = "00020005-574f-4f20-5370-6865726f2121";
+const API_SERVICE = "00010001-574f-4f20-5370-6865726f2121";
+const API_CHAR = "00010002-574f-4f20-5370-6865726f2121";
+const START = 0x8d, END = 0xd8, ESC = 0xab;
+const ESCAPES = { [ESC]: 0x23, [START]: 0x05, [END]: 0x50 };
+const UNESCAPES = { 0x23: ESC, 0x05: START, 0x50: END };
+const checksum = (bytes) => 0xff - (bytes.reduce((a, b) => a + b, 0) & 0xff);
+const u16 = (n) => [(n >> 8) & 0xff, n & 0xff];
+const f32 = (n) => { const v = new DataView(new ArrayBuffer(4)); v.setFloat32(0, n); return [...new Uint8Array(v.buffer)]; };
+
+function withTimeout(promise, ms, what) {
+  let timer;
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`${what} timed out`)), ms); })
+  ]).finally(() => clearTimeout(timer));
+}
+
+const link = {
+  device: null, char: null, ready: false, seq: 0, buffer: [],
+  jobs: [], pumping: false, pending: new Map(), silent: 0,
+
+  async choose(showAll) {
+    const optionalServices = [FORCE_SERVICE, API_SERVICE];
+    this.device = await navigator.bluetooth.requestDevice(showAll
+      ? { acceptAllDevices: true, optionalServices }
+      : { filters: [{ namePrefix: "D2-" }], optionalServices });
+    this.device.addEventListener("gattserverdisconnected", (e) => {
+      if (e.target === this.device || !e.target) this.lost();
+    });
+    log(`Chose ${this.device.name || "unnamed device"}`);
+  },
+
+  async open() {
+    let lastError;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        const server = await withTimeout(this.device.gatt.connect(), 10000, "Connecting");
+        const force = await withTimeout(
+          server.getPrimaryService(FORCE_SERVICE).then((s) => s.getCharacteristic(FORCE_CHAR)), 8000, "Finding R2's services");
+        await this.write(force, [..."usetheforce...band"].map((c) => c.charCodeAt(0)));
+        const api = await withTimeout(
+          server.getPrimaryService(API_SERVICE).then((s) => s.getCharacteristic(API_CHAR)), 8000, "Finding R2's controls");
+        api.addEventListener("characteristicvaluechanged", (e) => {
+          if (this.char !== api) return;
+          const v = e.target.value;
+          this.receive(new Uint8Array(v.buffer, v.byteOffset, v.byteLength));
+        });
+        this.buffer = []; this.silent = 0; this.char = api;
+        await withTimeout(api.startNotifications(), 8000, "Listening to R2");
+        this.ready = true;
+        await this.send(19, 13);  // wake
+        log(`Connected on try ${attempt}`);
+        return;
+      } catch (error) {
+        lastError = error;
+        this.ready = false; this.char = null;
+        log(`Connect try ${attempt}: ${error.message}`);
+        this.clear(error);
+        try { this.device.gatt.disconnect(); } catch {}
+        await delay(700);
+      }
+    }
+    throw lastError;
+  },
+
+  lost() {
+    const was = this.ready;
+    this.ready = false; this.char = null;
+    this.clear(new Error("Disconnected"));
+    if (was) { log("Disconnected"); onLost(); }
+  },
+
+  clear(error) {
+    for (const job of this.jobs.splice(0)) job.reject(error);
+    for (const p of this.pending.values()) { clearTimeout(p.timer); p.reject(error); }
+    this.pending.clear();
+  },
+
+  async write(char, bytes) {
+    const data = new Uint8Array(bytes);
+    const op = char.writeValueWithResponse ? char.writeValueWithResponse(data) : char.writeValue(data);
+    await withTimeout(op, 4000, "Bluetooth write");
+  },
+
+  // Resolves once the bytes have been handed over; `reply` resolves with R2's answer.
+  post(did, cid, data = [], { urgent = false, timeout = 4000 } = {}) {
+    if (!this.ready) { const e = Promise.reject(new Error("Not connected")); e.catch(() => {}); return { sent: e, reply: e }; }
+    const seq = this.seq;
+    this.seq = (this.seq + 1) % 0xff;
+    const body = [0x0a, did, cid, seq, ...data];
+    body.push(checksum(body));
+    const bytes = [START];
+    for (const b of body) b in ESCAPES ? bytes.push(ESC, ESCAPES[b]) : bytes.push(b);
+    bytes.push(END);
+
+    const key = `${did}:${cid}:${seq}`;
+    let settle;
+    const reply = new Promise((resolve, reject) => { settle = { resolve, reject }; });
+    reply.catch(() => {});
+    const sent = new Promise((resolve, reject) => {
+      const job = {
+        bytes,
+        written: () => {
+          resolve();
+          const timer = setTimeout(() => {
+            this.pending.delete(key);
+            this.silent++;
+            log(`No answer to ${key}`);
+            if (this.silent === 4) onSilent();
+            settle.reject(new Error("No answer"));
+          }, timeout);
+          this.pending.set(key, { ...settle, timer });
+        },
+        reject: (e) => {
+          const p = this.pending.get(key);
+          if (p) { clearTimeout(p.timer); this.pending.delete(key); }
+          reject(e); settle.reject(e);
+        }
+      };
+      urgent ? this.jobs.unshift(job) : this.jobs.push(job);
+    });
+    sent.catch(() => {});
+    this.pump();
+    return { sent, reply };
+  },
+
+  send(did, cid, data, options) { return this.post(did, cid, data, options).reply; },
+
+  async pump() {
+    if (this.pumping) return;
+    this.pumping = true;
+    while (this.jobs.length) {
+      const job = this.jobs.shift();
+      const char = this.char;
+      try {
+        if (!char) throw new Error("Not connected");
+        job.written();  // register first: the reply can beat the write's own completion
+        for (let i = 0; i < job.bytes.length; i += 20) await this.write(char, job.bytes.slice(i, i + 20));
+      } catch (error) {
+        log(`Write: ${error.message}`);
+        job.reject(error);
+      }
+      await delay(30);
+    }
+    this.pumping = false;
+  },
+
+  receive(bytes) {
+    for (const b of bytes) {
+      if (b === START) this.buffer = [];
+      this.buffer.push(b);
+      if (b === END) { this.handle(this.buffer); this.buffer = []; }
+    }
+  },
+
+  handle(raw) {
+    const body = [];
+    for (let i = 1; i < raw.length - 1; i++) body.push(raw[i] === ESC ? UNESCAPES[raw[++i]] : raw[i]);
+    const check = body.pop();
+    if (raw[0] !== START || body.length < 4 || check !== checksum(body)) { log("Ignored a garbled message"); return; }
+    let i = 0;
+    const flags = body[i++];
+    if (flags & 0x10) i++;
+    if (flags & 0x20) i++;
+    const key = `${body[i++]}:${body[i++]}:${body[i++]}`;
+    if (!(flags & 1)) return;
+    const err = body[i++];
+    this.silent = 0;
+    const p = this.pending.get(key);
+    if (!p) return;
+    clearTimeout(p.timer);
+    this.pending.delete(key);
+    if (err) { log(`R2 refused ${key} (code ${err})`); p.reject(new Error(`R2 refused (code ${err})`)); }
+    else p.resolve(body.slice(i));
+  }
+};
+
+/* ---------- Driving ---------- */
+const held = { fwd: false, back: false, left: false, right: false };
+let speed = 60, heading = 0;
+let tripod = false, preparing = null, driving = false, lastDrove = 0, waddling = false;
+const anyHeld = () => held.fwd || held.back || held.left || held.right;
+
+async function lowerLeg() {
+  if (tripod) return;
+  if (!preparing) preparing = (async () => {
+    setStatus("Lowering his front leg…");
+    if (waddling) { setWaddling(false); await link.send(23, 13, [0]).catch(() => {}); }
+    await link.send(23, 43).catch(() => {});   // stop any trick
+    await link.send(23, 13, [1]);              // three legs, needed for driving
+    for (let i = 0; i < 16; i++) {
+      await delay(300);
+      const state = await link.send(23, 37).catch(() => [1]);
+      if (state[0] === 1) break;
+    }
+    await link.send(22, 12, [1]).catch(() => {});
+    tripod = true;
+  })().finally(() => { preparing = null; if (link.ready) setStatus("Connected"); });
+  return preparing;
+}
+
+function roll(spd, reverse, options) {
+  // In reverse R2 expects the direction of travel, so he keeps facing the same way.
+  const h = ((Math.round(heading) + (reverse ? 180 : 0)) % 360 + 360) % 360;
+  return link.post(22, 7, [spd, ...u16(h), reverse ? 1 : 0], options);
+}
+
+async function halt() {
+  for (let i = 0; i < 4 && link.ready && !anyHeld(); i++) {
+    try { await roll(0, false, { urgent: true, timeout: 700 }).reply; return; } catch {}
+  }
+}
+
+async function drive() {
+  if (driving) return;
+  driving = true;
+  try {
+    await lowerLeg();
+    if (anyHeld() && Date.now() - lastDrove > 1500) {
+      // He may have been picked up or turned, so "forward" is wherever he faces now.
+      await link.send(22, 6).catch(() => {});
+      heading = 0;
+    }
+    let last = performance.now();
+    while (link.ready && anyHeld()) {
+      const now = performance.now(), dt = Math.min(0.3, (now - last) / 1000);
+      last = now;
+      const move = held.fwd !== held.back;
+      const reverse = move && held.back;
+      const turn = (held.right ? 1 : 0) - (held.left ? 1 : 0);
+      heading = (heading + turn * dt * (move ? STEER_DEG_PER_SEC : TURN_DEG_PER_SEC) + 360) % 360;
+      await roll(move ? speed : 0, reverse).sent;
+      lastDrove = Date.now();
+      await delay(TICK_MS);
+    }
+    await halt();
+  } catch (error) {
+    log(`Drive: ${error.message}`);
+    if (link.ready) {
+      releaseAll();
+      showMsg("R2 couldn't get ready to drive. Make sure he's unplugged from the charger and standing on the floor, then try again.");
+      await halt();
+    }
+  } finally {
+    driving = false;
+    if (anyHeld() && link.ready) drive();
+  }
+}
+
+/* ---------- Head ---------- */
+let headAngle = 0, headTurn = 0, headBusy = false;
+function sendHead() {
+  $("dome").style.transform = `rotate(${headAngle}deg)`;
+  return link.post(23, 15, f32(HEAD_RIGHT_IS_POSITIVE ? headAngle : -headAngle));
+}
+async function moveHead() {
+  if (headBusy) return;
+  headBusy = true;
+  try {
+    while (link.ready && headTurn) {
+      headAngle = Math.max(-HEAD_LIMIT, Math.min(HEAD_LIMIT, headAngle + headTurn * HEAD_DEG_PER_SEC * TICK_MS / 1000));
+      await sendHead().sent;
+      await delay(TICK_MS);
+    }
+  } catch (error) { log(`Head: ${error.message}`); }
+  headBusy = false;
+}
+
+/* ---------- Sounds, tricks, stop ---------- */
+const lastSound = {};
+function playSound(mood) {
+  let list = SOUNDS[mood].filter((id) => id !== lastSound[mood]);
+  const id = lastSound[mood] = list[Math.floor(Math.random() * list.length)];
+  quietly("Sound", link.send(26, 7, [...u16(id), 0]));
+}
+function quietly(what, promise) { promise.catch((e) => log(`${what}: ${e.message}`)); }
+function setWaddling(on) {
+  waddling = on;
+  $("waddle").setAttribute("aria-pressed", on);
+  $("waddle").textContent = on ? "Stop waddling" : "Waddle";
+}
+function playTrick(id) {
+  if (waddling) { setWaddling(false); quietly("Waddle", link.send(23, 13, [0])); }
+  tripod = false;  // tricks can move his legs
+  headAngle = 0; $("dome").style.transform = "";
+  quietly("Trick", link.send(23, 5, u16(id)));
+}
+function releaseAll() {
+  for (const k in held) held[k] = false;
+  headTurn = 0;
+  document.querySelectorAll(".down").forEach((b) => b.classList.remove("down"));
+}
+function stopAll() {
+  releaseAll();
+  if (!link.ready) return;
+  halt();
+  if (waddling || preparing) { tripod = false; quietly("Stop legs", link.send(23, 13, [0])); }
+  setWaddling(false);
+  quietly("Stop trick", link.send(23, 43));
+  quietly("Stop sound", link.send(26, 10));
+}
+
+/* ---------- Battery ---------- */
+let batteryTimer = null, lastTouch = Date.now();
+async function readBattery() {
+  const state = await link.send(19, 4).catch(() => []);
+  const volts = await link.send(19, 3).catch(() => []);
+  if (!link.ready) return;
+  const v = volts.length ? volts.reduce((a, b) => a * 256 + b, 0) / 100 : null;
+  const label = ["Fully charged", "Charging", "Battery OK", "Battery OK", "Battery low", "Battery very low"][state[0]];
+  log(`Battery state ${state[0] ?? "?"}, ${v ?? "?"} V`);
+  $("battery").textContent = label || "";
+  $("battery").classList.toggle("low", state[0] === 4 || state[0] === 5);
+  if (state[0] === 1) showMsg("R2 is still plugged in. Unplug his charger before driving.");
+  else if (state[0] === 5) showMsg("R2's battery is almost empty. Time to charge him.");
+}
+// Stops asking after 5 quiet minutes, so R2 can fall asleep by himself.
+function pollBattery() { if (link.ready && Date.now() - lastTouch < 300000 && !document.hidden) readBattery(); }
+
+/* ---------- Screens ---------- */
+function setStatus(text) { $("status").textContent = text; }
+let msgTimer;
+function showMsg(text) {
+  $("msg").textContent = text; $("msg").hidden = false;
+  clearTimeout(msgTimer);
+  msgTimer = setTimeout(() => { $("msg").hidden = true; }, 12000);
+}
+function showConnect(message) {
+  $("controlView").hidden = true; $("connectView").hidden = false;
+  $("connectMsg").hidden = !message; $("connectMsg").textContent = message || "";
+  scrollTo(0, 0);
+}
+function onSilent() { showMsg("R2 isn't answering. Move closer to him. If that doesn't help, plug him into his charger for a moment, unplug him and connect again."); }
+function onLost() {
+  releaseAll(); clearInterval(batteryTimer); tripod = false; setWaddling(false);
+  showConnect(asleep ? "R2 is asleep. Tap Connect to wake him up." : "R2 disconnected. He may be out of range, asleep or low on battery. Tap Connect to try again.");
+  asleep = false;
+}
+let asleep = false, connecting = false;
+
+async function connect(showAll) {
+  if (connecting) return;
+  connecting = true;
+  $("connect").disabled = $("connectAll").disabled = true;
+  $("connectMsg").hidden = true;
+  let chose = false;
+  try {
+    if (!link.device || showAll) { $("connect").textContent = "Looking for R2…"; await link.choose(showAll); }
+    chose = true;
+    $("connect").textContent = "Connecting…";
+    await link.open();
+    $("connectView").hidden = true; $("controlView").hidden = false;
+    $("msg").hidden = true; setStatus("Connected"); scrollTo(0, 0);
+    tripod = false; lastDrove = 0; headAngle = 0; $("dome").style.transform = "";
+    lastTouch = Date.now();
+    clearInterval(batteryTimer); batteryTimer = setInterval(pollBattery, 60000);
+    link.send(26, 9).then((v) => { $("volume").value = v[0]; }).catch(() => {});
+    readBattery();
+    navigator.wakeLock?.request("screen").catch(() => {});
+  } catch (error) {
+    log(`Connect failed: ${error.name} ${error.message}`);
+    if (chose) link.device = null;
+    showConnect(chose
+      ? "Couldn't connect to R2. Keep the phone close to him, close any other app that uses him, and try again."
+      : "No droid was chosen. If R2 wasn't in the list, plug him into his charger for a moment to wake him, then try again.");
+  } finally {
+    connecting = false;
+    $("connect").disabled = $("connectAll").disabled = false;
+    $("connect").textContent = "Connect";
+  }
+}
+
+/* ---------- Buttons ---------- */
+function hold(button, onDown, onUp) {
+  const pointers = new Set();
+  const down = (id) => { if (!pointers.size) { button.classList.add("down"); onDown(); } pointers.add(id); };
+  const up = (id) => { if (pointers.delete(id) && !pointers.size) { button.classList.remove("down"); onUp(); } };
+  button.addEventListener("pointerdown", (e) => { e.preventDefault(); try { button.setPointerCapture(e.pointerId); } catch {} down(e.pointerId); });
+  for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) button.addEventListener(type, (e) => up(e.pointerId));
+  button.addEventListener("keydown", (e) => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); if (!e.repeat) down("key"); } });
+  button.addEventListener("keyup", (e) => { if (e.key === " " || e.key === "Enter") up("key"); });
+  button.addEventListener("blur", () => up("key"));
+}
+document.querySelectorAll("[data-drive]").forEach((b) => {
+  const k = b.dataset.drive;
+  hold(b, () => { held[k] = true; drive(); }, () => { held[k] = false; });
+});
+document.querySelectorAll("[data-head]").forEach((b) =>
+  hold(b, () => { headTurn = Number(b.dataset.head); moveHead(); }, () => { headTurn = 0; }));
+$("headCenter").addEventListener("click", () => { headAngle = 0; quietly("Head", sendHead().reply); });
+document.querySelectorAll("[data-speed]").forEach((b) => b.addEventListener("click", () => {
+  speed = Number(b.dataset.speed);
+  document.querySelectorAll("[data-speed]").forEach((o) => o.setAttribute("aria-pressed", o === b));
+}));
+function addButton(parent, text, onClick, before = null) {
+  const b = document.createElement("button");
+  b.textContent = text; b.addEventListener("click", onClick);
+  parent.insertBefore(b, before);
+}
+for (const mood in SOUNDS) addButton($("sounds"), mood, () => playSound(mood));
+for (const name in TRICKS) addButton($("tricks"), name, () => playTrick(TRICKS[name]), $("waddle"));
+for (const group in MORE_TRICKS) {
+  const title = document.createElement("h3"), grid = document.createElement("section");
+  title.textContent = group; grid.className = "grid"; grid.setAttribute("aria-label", group);
+  $("moreTricks").append(title, grid);
+  for (const name in MORE_TRICKS[group]) addButton(grid, name, () => playTrick(MORE_TRICKS[group][name]));
+}
+$("moreToggle").addEventListener("click", () => {
+  const show = $("moreTricks").hidden;
+  $("moreTricks").hidden = !show;
+  $("moreToggle").setAttribute("aria-expanded", show);
+  $("moreToggle").textContent = show ? "Fewer tricks" : "More tricks";
+});
+$("waddle").addEventListener("click", () => {
+  const on = !waddling;
+  tripod = false; setWaddling(on);
+  quietly("Waddle", link.send(23, 13, [on ? 3 : 0]));
+});
+$("volume").addEventListener("change", () => quietly("Volume", link.send(26, 8, [Number($("volume").value)])));
+$("stop").addEventListener("pointerdown", stopAll);
+$("stop").addEventListener("click", (e) => { if (e.detail === 0) stopAll(); });  // keyboard and VoiceOver
+$("sleep").addEventListener("click", async () => {
+  stopAll();
+  asleep = true;
+  await link.send(19, 1).catch(() => {});
+  await delay(500);
+  if (link.ready) { try { link.device.gatt.disconnect(); } catch {} link.lost(); }
+});
+$("connect").addEventListener("click", () => connect(false));
+$("connectAll").addEventListener("click", () => connect(true));
+
+async function copy(button, text) {
+  const label = button.textContent;
+  try { await navigator.clipboard.writeText(text); button.textContent = "Copied"; }
+  catch { button.textContent = "Couldn't copy. Press and hold the text instead."; }
+  setTimeout(() => { button.textContent = label; }, 2500);
+}
+$("copyLink").addEventListener("click", (e) => copy(e.currentTarget, location.href));
+$("copyLog").addEventListener("click", (e) => copy(e.currentTarget, `${navigator.userAgent}\n${logLines.join("\n")}`));
+
+document.addEventListener("pointerdown", () => { lastTouch = Date.now(); }, true);
+document.addEventListener("contextmenu", (e) => { if (e.target.closest("button")) e.preventDefault(); });
+// Never leave R2 driving when the page is hidden, the phone locks or a call comes in.
+// The stop goes out right away because the phone may pause this page a moment later.
+function letGo() {
+  releaseAll();
+  if (driving && link.ready) roll(0, false, { urgent: true });
+}
+document.addEventListener("visibilitychange", () => { if (document.hidden) letGo(); });
+addEventListener("blur", letGo);
+addEventListener("pagehide", letGo);
+
+function checkSupport() {
+  const ok = Boolean(navigator.bluetooth);
+  $("unsupported").hidden = ok; $("supported").hidden = !ok;
+  return ok;
+}
+if (!checkSupport()) setTimeout(checkSupport, 1000);  // some browsers add Bluetooth a moment late
+</script>
+</body>
+</html>
