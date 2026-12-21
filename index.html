@@ -472,10 +472,11 @@ function roll(spd, options) {
 
 /* R2's own "reverse" option makes him turn around first, so backing up runs both
    wheels backwards directly. His steering has to be off meanwhile, then re-zeroed. */
-let raw = false, rawGeneric = false;
+let raw = false;
+let motorCommand = null;   // "generic" or "native", whichever this droid accepts
 const motor = (power) => [power > 0 ? 1 : power < 0 ? 2 : 0, Math.min(255, Math.abs(Math.round(power)))];
 function wheels(left, right, options) {
-  if (!rawGeneric) return link.post(22, 1, [...motor(left), ...motor(right)], options);
+  if (motorCommand === "native") return link.post(22, 1, [...motor(left), ...motor(right)], options);
   const send = (i, power) => { const [mode, amount] = motor(power); return link.post(22, 11, [i, mode, ...u16(amount)], options); };
   const a = send(0, left), b = send(1, right);
   const both = { sent: Promise.all([a.sent, b.sent]), reply: Promise.all([a.reply, b.reply]) };
@@ -483,17 +484,17 @@ function wheels(left, right, options) {
   return both;
 }
 async function startReverse() {
-  await roll(0).sent;
+  await halt();
   raw = true;
-  await link.send(22, 12, [0]);
-  if (!rawGeneric) {
-    try { await wheels(0, 0).reply; }
-    catch (error) {
-      if (!/refused/.test(error.message)) throw error;
-      rawGeneric = true;
-      log("Using the other motor command");
-    }
+  await link.send(22, 12, [0], { timeout: 1500 }).catch((e) => log(`Steering off: ${e.message}`));
+  if (motorCommand) return;
+  for (const command of ["generic", "native"]) {
+    motorCommand = command;
+    try { await wheels(0, 0, { timeout: 1500 }).reply; log(`Backing up with ${command} motor command`); return; }
+    catch (error) { log(`Motor command ${command}: ${error.message}`); }
   }
+  motorCommand = null;
+  throw new Error("cannot reverse");
 }
 async function endReverse() {
   await halt();
@@ -547,7 +548,7 @@ async function drive() {
     log(`Drive: ${error.message}`);
     if (link.ready) {
       releaseAll();
-      showMsg("R2 couldn't get ready to drive. Make sure he's unplugged from the charger and standing on the floor, then try again.");
+      showMsg(raw ? "R2 wouldn't back up. He can still drive forward and turn." : "R2 couldn't get ready to drive. Make sure he's unplugged from the charger and standing on the floor, then try again.");
       await (raw ? endReverse() : halt());
     }
   } finally {
