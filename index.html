@@ -701,6 +701,7 @@ async function startShow() {
     for (let beat = 0; on() && beat < SONG_BEATS; beat = Math.max(beat + 1, Math.ceil(beatNow()))) {
       await delay(Math.max(0, (beat - beatNow()) * BEAT * 1000));
       if (!on()) break;
+      if (beat && beat % 12 === 0) playSound("Happy");  // at the end of each line of the song
       await (beat % 2 ? setLights(GREEN, RED, 60) : setLights(RED, GREEN, 255)).sent.catch(() => {});
     }
   })();
@@ -727,18 +728,35 @@ async function startShow() {
       }
     }
     while (on() && beatNow() < SONG_BEATS - 1) await delay(100);
-    if (on()) { playSound("Happy"); await delay(1500); }
+    // Finale: stand up on two legs again, then the built-in short circuit.
+    while (on() && beatNow() < SONG_BEATS) await delay(100);
+    if (!on()) return;
+    tripod = false;
+    headAngle = 0;
+    quietly("Head", sendHead().reply);
+    await link.send(23, 13, [2]).catch((e) => log(`Stand up: ${e.message}`));
+    for (let i = 0; i < 16 && on(); i++) {
+      await delay(300);
+      const state = await link.send(23, 37).catch(() => [2]);
+      if (state[0] === 2) break;
+    }
+    if (!on()) return;
+    await link.send(26, 25).catch(() => {});  // hand his lights back before the gesture uses them
+    if (!on()) return;
+    playTrick(TRICKS["Short circuit"]);
+    for (let i = 0; i < 40 && on(); i++) await delay(100);
+    if (on()) endShow(false);
   } catch (error) { log(`Show: ${error.message}`); }
   finally { if (showing === id) endShow(); }
 }
-function endShow() {
+function endShow(restoreLights = true) {
   if (!showing) return;
   showing = 0;
   stopMusic();
   $("show").setAttribute("aria-pressed", false);
   $("show").textContent = "Start the Christmas show";
   if (waddling) { setWaddling(false); if (link.ready) quietly("Waddle", link.send(23, 13, [0])); }
-  if (link.ready) link.send(26, 25).catch(() => setLights([0, 0, 255], [0, 0, 255], 255));  // back to his usual lights
+  if (link.ready && restoreLights) link.send(26, 25).catch(() => setLights([0, 0, 255], [0, 0, 255], 255));  // back to his usual lights
 }
 
 /* ---------- Battery ---------- */
